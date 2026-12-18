@@ -1,0 +1,60 @@
+name: Build LiveContainer + SideStore (memoryfix + Game Mode)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 120
+    steps:
+      - name: Checkout LiveContainer (fork)
+        uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: "27.2"
+
+      - name: Show Xcode
+        run: xcodebuild -version
+
+      - name: Build LiveContainer (Game Mode enabled)
+        run: |
+          xcodebuild archive \
+            -archivePath archive -scheme LiveContainer \
+            -project LiveContainer.xcodeproj \
+            -sdk iphoneos -arch arm64 -configuration Release
+
+      - name: Fetch SideStore (pinned) and apply memory fix
+        run: |
+          git clone --recurse-submodules https://github.com/LiveContainer/SideStore.git ss
+          cd ss
+          git checkout 6c257ac
+          git submodule update --init --recursive
+          git apply ../patches/sidestore-increased-memory-limit.patch
+
+      - name: Build SideStore (memoryfix)
+        run: |
+          cd ss
+          xcodebuild archive \
+            -project AltStore.xcodeproj -scheme SideStore \
+            -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$PWD/build/SideStore.xcarchive" \
+            -derivedDataPath "$PWD/build/DerivedData" \
+            -clonedSourcePackagesDirPath "$PWD/build/SourcePackages" \
+            -skipPackageUpdates -onlyUsePackageVersionsFromResolvedFile \
+            CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES DEVELOPMENT_TEAM=XYZ0123456 \
+            ORG_IDENTIFIER=com.SideStore MARKETING_VERSION=0.7.0-memoryfix
+
+      - name: Package combined IPA
+        run: bash scripts/build-combined.sh
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: LiveContainer-SideStore-memoryfix-gamemode
+          path: dist/*.ipa
+          if-no-files-found: error
